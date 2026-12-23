@@ -1,0 +1,20 @@
+PS C:\Users\u_YujieDi\Desktop\MLP-challenge-main> python challenger.py train --start 2025-07-01 --end 2026-06-30
+{ 
+  "start": "2025-07-01",
+  "end": "2026-06-30",
+  "late_from": "2026-04-01",
+  "seed": 42,
+  "early_count": 113286,
+  "late_count": 35382,
+  "best_epoch": 1,
+  "validation": {
+    "pr_auc": 0.8724379805126046,
+    "brier": 0.07442009449005127,
+    "top10_str_coverage": 0.39197057485580444
+  },
+  "test": {
+    "pr_auc": 0.9150848005869814,
+    "brier": 0.05290719494223595,
+    "top10_str_coverage": 0.4728735387325287
+  }
+}
