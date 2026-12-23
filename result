@@ -1,20 +1,219 @@
-PS C:\Users\u_YujieDi\Desktop\MLP-challenge-main> python challenger.py train --start 2025-07-01 --end 2026-06-30
-{ 
-  "start": "2025-07-01",
-  "end": "2026-06-30",
-  "late_from": "2026-04-01",
-  "seed": 42,
-  "early_count": 113286,
-  "late_count": 35382,
-  "best_epoch": 1,
-  "validation": {
-    "pr_auc": 0.8724379805126046,
-    "brier": 0.07442009449005127,
-    "top10_str_coverage": 0.39197057485580444
-  },
-  "test": {
-    "pr_auc": 0.9150848005869814,
-    "brier": 0.05290719494223595,
-    "top10_str_coverage": 0.4728735387325287
-  }
-}
+import pandas as pd
+import numpy as np
+from pathlib import Path
+
+# 与 challenger.py 保持一致
+BASE = Path(__file__).resolve().parent
+
+PROJECT = BASE.parent / "apm_kedro-master"
+
+INPUT = (
+    PROJECT
+    / "data"
+    / "05_model_input"
+    / "model_training_and_inferencing"
+)
+
+DATA_PATH = INPUT / "train_valid_test_sets"
+RFE_PATH = INPUT / "RFE"
+
+
+# ==========================================
+# 1. RFE Features
+# ==========================================
+
+features = pd.read_pickle(
+    RFE_PATH / "rfe_selection_rfe_features.pkl"
+)
+
+features = list(features)
+
+print("\n========== RFE FEATURES ==========")
+
+print(f"Total RFE Features: {len(features)}")
+
+print(f"Unique Features: {len(set(features))}")
+
+print("\nFeature List:")
+
+for i, feature in enumerate(features, 1):
+    print(f"{i}. {feature}")
+
+
+# ==========================================
+# 2. Dataset Summary
+# ==========================================
+
+results = []
+
+for dataset in ["train", "valid", "test"]:
+
+    X = pd.read_pickle(
+        DATA_PATH / f"X_{dataset}.pkl"
+    )
+
+    y = pd.read_pickle(
+        DATA_PATH / f"y_{dataset}.pkl"
+    )
+
+    if isinstance(y, pd.DataFrame):
+        y = y["STR"]
+
+    total = len(y)
+
+    str_count = (y == 1).sum()
+
+    non_str_count = (y == 0).sum()
+
+    missing_count = y.isna().sum()
+
+    str_rate = y.mean() * 100
+
+    dates = pd.to_datetime(X["alert_dt"])
+
+    results.append({
+        "Dataset": dataset.upper(),
+        "Start Date": dates.min().date(),
+        "End Date": dates.max().date(),
+        "Total Alerts": total,
+        "STR": str_count,
+        "Non-STR": non_str_count,
+        "Missing": missing_count,
+        "STR Rate (%)": round(str_rate, 4),
+        "RFE Features": len(features),
+        "Missing Features": len(
+            set(features) - set(X.columns)
+        )
+    })
+
+
+summary = pd.DataFrame(results)
+
+print("\n========== DATASET SUMMARY ==========")
+
+print(summary.to_string(index=False))
+
+
+# ==========================================
+# 3. Training Sample Weight Analysis
+# ==========================================
+
+X_train = pd.read_pickle(
+    DATA_PATH / "X_train.pkl"
+)
+
+y_train = pd.read_pickle(
+    DATA_PATH / "y_train.pkl"
+)
+
+if isinstance(y_train, pd.DataFrame):
+    y_train = y_train["STR"]
+
+assert X_train.index.equals(y_train.index)
+
+dates = pd.to_datetime(X_train["alert_dt"])
+
+weights = np.where(
+    dates < pd.Timestamp("2026-04-01"),
+    0.25,
+    1.0
+)
+
+df = pd.DataFrame({
+    "alert_dt": dates,
+    "STR": y_train,
+    "weight": weights
+})
+
+df["Period"] = np.where(
+    df["weight"] == 0.25,
+    "Early Period",
+    "Late Period"
+)
+
+weight_summary = df.groupby("Period").agg(
+    Total_Alerts=("STR", "size"),
+    STR_Count=("STR", "sum"),
+    STR_Rate=("STR", "mean"),
+    Sample_Weight=("weight", "first")
+)
+
+weight_summary["STR_Rate"] = (
+    weight_summary["STR_Rate"] * 100
+).round(4)
+
+print("\n========== TIME WEIGHT ANALYSIS ==========")
+
+print(weight_summary.to_string())
+
+print(
+    f"\nOriginal STR Rate: "
+    f"{y_train.mean() * 100:.4f}%"
+)
+
+print(
+    f"Weighted STR Rate: "
+    f"{np.average(y_train.astype(float), weights=weights) * 100:.4f}%"
+)
+
+
+# ==========================================
+# 4. Monthly STR Rate
+# ==========================================
+
+print("\n========== MONTHLY STR RATE ==========")
+
+for dataset in ["train", "valid", "test"]:
+
+    X = pd.read_pickle(
+        DATA_PATH / f"X_{dataset}.pkl"
+    )
+
+    y = pd.read_pickle(
+        DATA_PATH / f"y_{dataset}.pkl"
+    )
+
+    if isinstance(y, pd.DataFrame):
+        y = y["STR"]
+
+    assert X.index.equals(y.index)
+
+    monthly = pd.DataFrame({
+        "Month": pd.to_datetime(
+            X["alert_dt"]
+        ).dt.to_period("M"),
+        "STR": y
+    })
+
+    monthly_summary = monthly.groupby("Month").agg(
+        Total_Alerts=("STR", "size"),
+        STR_Count=("STR", "sum"),
+        STR_Rate=("STR", "mean")
+    )
+
+    monthly_summary["STR_Rate"] = (
+        monthly_summary["STR_Rate"] * 100
+    ).round(4)
+
+    print(f"\n{dataset.upper()}")
+
+    print(monthly_summary.to_string())
+
+
+# ==========================================
+# 5. Save Results
+# ==========================================
+
+summary.to_csv(
+    BASE / "dataset_summary.csv",
+    index=False
+)
+
+pd.DataFrame({
+    "Feature": features
+}).to_csv(
+    BASE / "rfe_feature_list.csv",
+    index=False
+)
+
+print("\nAnalysis Completed.")
